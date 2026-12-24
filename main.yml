@@ -1,0 +1,329 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: RoomBooking - network, application, database, notifications and monitoring
+Parameters:
+  Owner:
+    Type: String
+  WebCidr:
+    Type: String
+    Description: IPv4 CIDR permitted to access demo HTTPS
+  ArtifactsBucket:
+    Type: String
+  ReleaseKey:
+    Type: String
+    AllowedPattern: 'releases/[a-zA-Z0-9._-]+\.tar\.gz'
+  NotificationEmail:
+    Type: String
+    Default: ''
+  InstanceType:
+    Type: String
+    Default: t3.micro
+  DBInstanceClass:
+    Type: String
+    Default: db.t3.micro
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+Conditions:
+  HasEmail: !Not [!Equals [!Ref NotificationEmail, '']]
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.42.0.0/16
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags:
+        - {Key: Name, Value: RoomBooking-VPC}
+        - {Key: Project, Value: RoomBooking}
+        - {Key: Owner, Value: !Ref Owner}
+  Gateway:
+    Type: AWS::EC2::InternetGateway
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref Gateway
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.42.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      MapPublicIpOnLaunch: true
+      Tags:
+        - {Key: Name, Value: RoomBooking-public}
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.42.2.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: Name, Value: RoomBooking-private-a}
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.42.3.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: Name, Value: RoomBooking-private-b}
+  PublicRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+  InternetRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRoutes
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref Gateway
+  PublicAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref PublicRoutes
+  PrivateRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+  PrivateAssociationA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetA
+      RouteTableId: !Ref PrivateRoutes
+  PrivateAssociationB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetB
+      RouteTableId: !Ref PrivateRoutes
+  DatabaseSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Private database
+      VpcId: !Ref Vpc
+  WebSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: HTTPS only - no SSH
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: !Ref WebCidr}
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0}
+        - {IpProtocol: tcp, FromPort: 3306, ToPort: 3306, DestinationSecurityGroupId: !Ref DatabaseSG}
+  DatabaseIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref DatabaseSG
+      IpProtocol: tcp
+      FromPort: 3306
+      ToPort: 3306
+      SourceSecurityGroupId: !Ref WebSG
+  DBSubnets:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Private RoomBooking subnets
+      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+  DB:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      DBInstanceClass: !Ref DBInstanceClass
+      Engine: mysql
+      AllocatedStorage: '20'
+      StorageType: gp3
+      StorageEncrypted: true
+      PubliclyAccessible: false
+      MultiAZ: false
+      BackupRetentionPeriod: 1
+      DBName: roombooking
+      MasterUsername: dbadmin
+      ManageMasterUserPassword: true
+      VPCSecurityGroups: [!Ref DatabaseSG]
+      DBSubnetGroupName: !Ref DBSubnets
+      DeletionProtection: false
+      CopyTagsToSnapshot: true
+      Tags:
+        - {Key: Project, Value: RoomBooking}
+        - {Key: Owner, Value: !Ref Owner}
+  AppSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Least-privilege app database credential
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"roomapp"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+  Topic:
+    Type: AWS::SNS::Topic
+  EmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasEmail
+    Properties:
+      TopicArn: !Ref Topic
+      Protocol: email
+      Endpoint: !Ref NotificationEmail
+  AppLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/roombooking/${AWS::StackName}/app'
+      RetentionInDays: 7
+  ReservationsMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AppLogs
+      FilterPattern: '"ROOMBOOKING_RESERVATION_CREATED"'
+      MetricTransformations:
+        - MetricName: ReservationsCreated
+          MetricNamespace: !Sub 'RoomBooking/${AWS::StackName}'
+          MetricValue: '1'
+          DefaultValue: 0
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore'
+      Policies:
+        - PolicyName: RoomBookingRuntime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${ArtifactsBucket}/releases/*'
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: [!Ref AppSecret, !GetAtt DB.MasterUserSecret.SecretArn]
+              - Effect: Allow
+                Action: cloudformation:SignalResource
+                Resource: !Ref AWS::StackId
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref Topic
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents, logs:DescribeLogStreams]
+                Resource: !GetAtt AppLogs.Arn
+              - Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: '*'
+  ServerProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref ServerRole]
+  Server:
+    Type: AWS::EC2::Instance
+    CreationPolicy:
+      ResourceSignal:
+        Count: 1
+        Timeout: PT30M
+    DependsOn: [InternetRoute, PublicAssociation, DatabaseIngress]
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref ServerProfile
+      SubnetId: !Ref PublicSubnet
+      SecurityGroupIds: [!Ref WebSG]
+      MetadataOptions:
+        HttpTokens: required
+        HttpEndpoint: enabled
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            Encrypted: true
+            VolumeSize: 10
+            VolumeType: gp3
+            DeleteOnTermination: true
+      Tags:
+        - {Key: Name, Value: RoomBooking-Web}
+        - {Key: Project, Value: RoomBooking}
+        - {Key: Owner, Value: !Ref Owner}
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          trap 'rc=$?; status=SUCCESS; if [ $rc -ne 0 ]; then status=FAILURE; fi; aws cloudformation signal-resource --stack-name ${AWS::StackId} --logical-resource-id Server --unique-id room-bootstrap --status $status --region ${AWS::Region}; exit $rc' EXIT
+          install -d -m 700 /etc/roombooking
+          install -d -m 755 /opt/roombooking
+          cat >/etc/roombooking/deploy.env <<'CONFIG'
+          AWS_REGION=${AWS::Region}
+          ARTIFACT_BUCKET=${ArtifactsBucket}
+          DB_HOST=${DB.Endpoint.Address}
+          DB_NAME=roombooking
+          MASTER_SECRET=${DB.MasterUserSecret.SecretArn}
+          APP_SECRET=${AppSecret}
+          SNS_TOPIC=${Topic}
+          LOG_GROUP=${AppLogs}
+          CONFIG
+          chmod 600 /etc/roombooking/deploy.env
+          dnf install -y httpd mod_ssl php8.3 php8.3-pdo php8.3-mysqlnd php8.3-fpm amazon-cloudwatch-agent openssl
+          aws s3 cp 's3://${ArtifactsBucket}/${ReleaseKey}' /tmp/roomrelease.tar.gz --region '${AWS::Region}'
+          tar -xzf /tmp/roomrelease.tar.gz -C /opt/roombooking
+          install -m 755 /opt/roombooking/scripts/server-setup.sh /usr/local/sbin/room-setup
+          install -m 755 /opt/roombooking/scripts/server-update.sh /usr/local/sbin/room-update
+          /usr/local/sbin/room-setup
+          rm -f /tmp/roomrelease.tar.gz
+  ReleaseDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      DocumentType: Command
+      DocumentFormat: YAML
+      UpdateMethod: NewVersion
+      Content:
+        schemaVersion: '2.2'
+        description: Deploy a RoomBooking release
+        parameters:
+          ReleaseKey:
+            type: String
+            allowedPattern: 'releases/[a-zA-Z0-9._-]+\.tar\.gz'
+        mainSteps:
+          - action: aws:runShellScript
+            name: DeployRelease
+            inputs:
+              runCommand:
+                - '/usr/local/sbin/room-update "{{ ReleaseKey }}"'
+  CpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: EC2 CPU exceeds 80 percent for two periods
+      Namespace: AWS/EC2
+      MetricName: CPUUtilization
+      Dimensions:
+        - Name: InstanceId
+          Value: !Ref Server
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub '${AWS::StackName}-monitoring'
+      DashboardBody: !Sub |
+        {"widgets":[{"type":"metric","x":0,"y":0,"width":12,"height":6,"properties":{"title":"EC2 CPU (%)","region":"${AWS::Region}","metrics":[["AWS/EC2","CPUUtilization","InstanceId","${Server}"]],"period":300,"stat":"Average"}},{"type":"metric","x":12,"y":0,"width":12,"height":6,"properties":{"title":"RDS CPU (%)","region":"${AWS::Region}","metrics":[["AWS/RDS","CPUUtilization","DBInstanceIdentifier","${DB}"]],"period":300,"stat":"Average"}},{"type":"metric","x":0,"y":6,"width":24,"height":6,"properties":{"title":"Reservations created","region":"${AWS::Region}","metrics":[["RoomBooking/${AWS::StackName}","ReservationsCreated"]],"period":300,"stat":"Sum"}}]}
+Outputs:
+  WebUrl:
+    Value: !Sub 'https://${Server.PublicIp}'
+  InstanceId:
+    Value: !Ref Server
+  ArtifactsBucket:
+    Value: !Ref ArtifactsBucket
+  DeploymentDocument:
+    Value: !Ref ReleaseDocument
+  DashboardName:
+    Value: !Ref Dashboard

@@ -1,0 +1,35 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: RoomBooking - encrypted private release storage
+Parameters:
+  Owner:
+    Type: String
+Resources:
+  Artifacts:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldReleases
+            Status: Enabled
+            ExpirationInDays: 30
+            Prefix: releases/
+      Tags:
+        - Key: Project
+          Value: RoomBooking
+        - Key: Owner
+          Value: !Ref Owner
+Outputs:
+  Bucket:
+    Value: !Ref Artifacts

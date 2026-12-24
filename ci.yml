@@ -1,0 +1,63 @@
+name: CI and deployment
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-test-only
+          MYSQL_DATABASE: roombooking
+          MYSQL_USER: roomapp
+          MYSQL_PASSWORD: ci-roomapp-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -pci-test-only"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: pdo_mysql
+      - name: PHP syntax check
+        run: find app scripts -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: Bash syntax check
+        run: find scripts -name '*.sh' -print0 | xargs -0 -n1 bash -n
+      - name: Integration smoke test
+        env:
+          DB_HOST: 127.0.0.1
+          DB_NAME: roombooking
+          DB_USER: roomapp
+          DB_PASSWORD: ci-roomapp-only
+        run: |
+          mysql -h 127.0.0.1 -u roomapp -pci-roomapp-only roombooking < database/schema.sql
+          mysql -h 127.0.0.1 -u roomapp -pci-roomapp-only roombooking < database/seed.sql
+          php -S 127.0.0.1:8080 -t app/public > /tmp/room-php.log 2>&1 &
+          for n in {1..20}; do curl -fsS http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
+          python3 tests/smoke.py
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: roombooking-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: bash scripts/release.sh
+        env:
+          STACK_NAME: ${{ vars.AWS_STACK_NAME || 'roombooking' }}
