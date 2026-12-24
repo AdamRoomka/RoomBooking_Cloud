@@ -2,7 +2,9 @@
 
 Projekt indywidualny z przedmiotu Usługi w chmurze obliczeniowej.
 Aplikacja do rezerwowania całych sal uczelnianych na określony termin.
-Stan: przygotowane pliki aplikacji i infrastruktury; wdrożenie AWS nie zostało jeszcze wykonane.
+Stan: aplikacja wdrożona w AWS (eu-north-1) dnia 24.12.2026.
+Testy rejestracji, logowania, rezerwacji, blokowania kolizji
+terminów oraz anulowania rezerwacji zakończone sukcesem.
 
 ## Uruchomienie lokalne
 
