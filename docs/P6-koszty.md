@@ -1,34 +1,33 @@
 # P6 – koszty, monitoring i element indywidualny
 
-## Estymacja (do uzupełnienia w AWS Pricing Calculator po wyborze regionu)
+## Estymacja kosztów
 
-Model: jedna EC2 t3.micro 730 h/miesiąc, 10 GB EBS gp3, jedna RDS MySQL
-db.t3.micro Single-AZ 730 h/miesiąc, 20 GB gp3, jeden publiczny IPv4, dwa
-sekrety, minimalny ruch S3 i SNS, jedna grupa logów, jeden alarm i dashboard.
-Nie stosujemy NAT Gateway ani load balancera. Kredyty nie są obniżką stawek:
-najpierw szacujemy koszt brutto, następnie analizujemy dostępne kredyty.
-Kalkulator: https://calculator.aws/
+Źródło: [eksport AWS Pricing Calculator z 24.12.2026](dowody/kosztorys-aws-2026-12-24.pdf).
+Region: Europe (Stockholm), `eu-north-1`. Model On-Demand, 1 instancja EC2 i 1 RDS przez cały miesiąc (730 h), mały ruch demonstracyjny.
 
-| Pozycja | Jednostki do kalkulatora | Miesięcznie |
-|---|---|---|
-| EC2 | 730 h | do wyceny |
-| EBS | 10 GB | do wyceny |
-| RDS | 730 h + 20 GB | do wyceny |
-| IPv4 | 730 h | do wyceny |
-| CloudWatch | logi, metryka, alarm, dashboard | do wyceny |
-| Secrets Manager | 2 sekrety, wywołania | do wyceny |
-| S3 i SNS | mały ruch demonstracyjny | do wyceny |
+| Usługa | Założenia | USD/miesiąc |
+|---|---|---:|
+| EC2 + EBS | t3.micro, Linux, 10 GB gp3 | 8,72 |
+| RDS MySQL | db.t3.micro, Single-AZ, 20 GB gp3 | 33,06 |
+| VPC | 1 używany publiczny IPv4, 0 nieużywanych | 3,65 |
+| Secrets Manager | 2 sekrety, 100 wywołań miesięcznie | 0,80 |
+| CloudWatch | 1 metryka niestandardowa, 1000 odczytów, 0,1 GB logów, 1 dashboard i alarm | 0,46 |
+| S3 | 0,1 GB, 100 operacji zapisu i 100 odczytu | 0,00 |
+| SNS | 100 żądań i 100 powiadomień e-mail | 0,00 |
+| **Razem** | | **46,69** |
 
-## Monitorowanie
+Koszt jednorazowy 0,00 USD; koszt 12 miesięcy 560,28 USD. Są to wartości kalkulatora, nie faktura; nie obejmują podatków, zakładają pomijalny transfer danych i zawierają wybrane rabaty Free Tier w kalkulatorze. Pozycje S3/SNS zaokrąglono w eksporcie do 0,00 USD. Rzeczywista retencja logów wynosi 7 dni; kalkulator stosuje założenie miesięczne. Nie korzystamy z NAT Gateway ani load balancera.
 
-CloudWatch zbiera logi rezerwacji i Apache; metryka ReservationsCreated
-zlicza wykonane rezerwacje. Dashboard pokazuje CPU EC2 i RDS oraz liczbę
-rezerwacji. Alarm CPU EC2 wysyła komunikat do SNS. Potwierdzenie email
-i demonstracja wymagają działającego konta AWS.
+## Kontrola kredytów
 
-## Element indywidualny: AWS Systems Manager
+Na zrzucie Billing z 24.12.2026 plan Free miał 120 USD dostępnych kredytów, 0,00 USD do zapłaty i 183 dni do daty końcowej (24.06.2027). Rozliczenia aktualizują się z opóźnieniem. Przy koszcie kalkulatora 120 / 46,69 ≈ 2,57 miesiąca; rzeczywisty czas zależy od zużycia i limitów. Nie należy przechodzić na plan Paid. Po demonstracji usunąć środowisko zgodnie z README, dopiero po zabezpieczeniu potrzebnych dowodów i danych, oraz sprawdzić Billing.
 
-Systems Manager umożliwia aktualizację kodu z CI/CD bez otwierania portu SSH.
-W projekcie specjalny dokument Command przyjmuje klucz artefaktu S3.
-Plany rozwoju: bezpieczne migracje, kontrola stanu aplikacji, automatyczny
-rollback oraz test odtworzenia środowiska.
+## Monitoring
+
+24.12.2026 zweryfikowano dashboard `roombooking-monitoring`: CPU EC2 i RDS, własną metrykę ReservationsCreated oraz zdarzenie `ROOMBOOKING_RESERVATION_CREATED` w grupie `/roombooking/roombooking/app`. Alarm CPU EC2 miał stan OK, próg 80%. Potwierdzono subskrypcję SNS przez e-mail i otrzymanie wiadomości „RoomBooking: nowa rezerwacja” po nowej rezerwacji. Nie wywoływano sztucznego obciążenia CPU w celu zmiany stanu alarmu.
+
+## Rozszerzenia i element indywidualny
+
+Dashboard CloudWatch monitoruje infrastrukturę i aplikację. AWS Systems Manager aktualizuje kod z CI/CD bez otwierania portu SSH. GitHub Actions uwierzytelnia się przez OIDC, a po zaliczonych testach przesyła artefakt do S3 i wywołuje dokument SSM. Udany przebieg: https://github.com/AdamRoomka/RoomBooking_Cloud/actions/runs/51605589378.
+
+Plany rozwoju: zaufany certyfikat TLS, bezpieczne migracje, kontrola stanu aplikacji, automatyczny rollback i test odtworzenia środowiska.

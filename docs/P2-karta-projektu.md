@@ -4,7 +4,7 @@
 
 **Nazwa:** RoomBooking Cloud
 
-**Wykonawca:** [imię i nazwisko studenta] – projekt indywidualny
+**Wykonawca:** Adam Romaševski – projekt indywidualny
 
 ## Cel
 
@@ -53,4 +53,4 @@ flowchart TD
 1. Dashboard CloudWatch z metrykami aplikacji i infrastruktury.
 2. Potok GitHub Actions z automatycznym wdrożeniem po zmianach w main.
 
-Zakres i wybór usług zostaną zatwierdzone po sprawdzeniu uprawnień konta AWS.
+Wdrożenie i testy podstawowych funkcji wykonano 24.12.2026 w eu-north-1. Diagram docelowy znajduje się w P3, a wyniki w dokumentacji P5–P8.
