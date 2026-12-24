@@ -1,9 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: GitHub Actions OIDC role for application release only
 Parameters:
-  Repository:
+  RepositorySubject:
     Type: String
-    Default: AdamRoomka/RoomBooking_Cloud
+    Default: AdamRoomka@59770104/RoomBooking_Cloud@1509950344
   AppStack:
     Type: String
     Default: roombooking
